@@ -130,6 +130,18 @@ interface EventHypothesisContext {
     random: RandomFn
 }
 
+/** Optional synchronous observation, with no extra likelihood evaluations. */
+export interface HypothesisUpdate {
+    eventIndex: number
+    before: { moles: PlayerId[]; probability: number }[]
+    after: { moles: PlayerId[]; probability: number }[]
+    likelihoods: {
+        moles: PlayerId[]
+        likelihood: number
+        votes?: { actorId: PlayerId; vote: Vote; probability: number }[]
+    }[]
+}
+
 /**
  * MoleHypothesesFromHistory returns hypotheses about moles based on event
  * history and other players' expected strategy. It caches the previous
@@ -139,6 +151,7 @@ interface EventHypothesisContext {
  * long as expected level k-1 strategy stays the same)
  */
 export class MoleHypothesesFromHistory {
+    onUpdate?: (update: HypothesisUpdate) => void
     private previousLevelStrategy: BehavioralStrategy
     private hypotheses: MoleHypothesisSpace | undefined
     private index: number
@@ -180,10 +193,31 @@ export class MoleHypothesesFromHistory {
             }
 
             const event = ctx.history[this.index]
+            const before = this.onUpdate ? this.snapshot() : undefined
+            const likelihoods: HypothesisUpdate['likelihoods'] = []
+            const observeLikelihood = (
+                moles: readonly PlayerId[],
+                likelihood: number,
+                votes?: NonNullable<
+                    HypothesisUpdate['likelihoods'][number]['votes']
+                >,
+            ) => {
+                if (this.onUpdate)
+                    likelihoods.push({
+                        moles: [...moles],
+                        likelihood,
+                        ...(votes ? { votes } : {}),
+                    })
+                return likelihood
+            }
             switch (event.kind) {
                 case 'raid':
                     this.hypotheses = this.hypotheses.bayesianInference(
-                        (moles) => this.raidLikelihood(eventCtx, event, moles),
+                        (moles) =>
+                            observeLikelihood(
+                                moles,
+                                this.raidLikelihood(eventCtx, event, moles),
+                            ),
                     )
 
                     if (
@@ -200,13 +234,32 @@ export class MoleHypothesesFromHistory {
                 case 'proposal':
                     this.hypotheses = this.hypotheses.bayesianInference(
                         (moles) =>
-                            this.proposalLikelihood(eventCtx, event, moles),
+                            observeLikelihood(
+                                moles,
+                                this.proposalLikelihood(eventCtx, event, moles),
+                            ),
                     )
                     break
 
                 case 'votes':
                     this.hypotheses = this.hypotheses.bayesianInference(
-                        (moles) => this.votesLikelihood(eventCtx, event, moles),
+                        (moles) => {
+                            const votes = this.onUpdate
+                                ? ([] as NonNullable<
+                                      HypothesisUpdate['likelihoods'][number]['votes']
+                                  >)
+                                : undefined
+                            return observeLikelihood(
+                                moles,
+                                this.votesLikelihood(
+                                    eventCtx,
+                                    event,
+                                    moles,
+                                    votes,
+                                ),
+                                votes,
+                            )
+                        },
                     )
 
                     if (
@@ -219,9 +272,22 @@ export class MoleHypothesesFromHistory {
                     else this.consecutiveRejections++
                     break
             }
+            if (this.onUpdate && before)
+                this.onUpdate({
+                    eventIndex: this.index + 1,
+                    before,
+                    after: this.snapshot(),
+                    likelihoods,
+                })
         }
 
         return this.hypotheses
+    }
+
+    private snapshot(): HypothesisUpdate['before'] {
+        return this.hypotheses!.moleHypotheses.samplePoints.map(
+            ({ value, probability }) => ({ moles: [...value], probability }),
+        )
     }
 
     // P(raid | H) is a likelihood of the raid happening given the players are moles
@@ -288,14 +354,17 @@ export class MoleHypothesesFromHistory {
         ctx: EventHypothesisContext,
         event: GameEvent & { kind: 'votes' },
         moles: readonly PlayerId[],
+        contributions?: NonNullable<
+            HypothesisUpdate['likelihoods'][number]['votes']
+        >,
     ): number {
         const { team, votes } = event
 
         // to get the probability of the given vote results,
         // we multiply each player's probabilities to vote this exact outcome
         return ctx.playerIds
-            .map((player) =>
-                this.previousLevelStrategy
+            .map((player) => {
+                const probability = this.previousLevelStrategy
                     .strategyForTeamVote({
                         ...ctx,
                         moleIds: moles,
@@ -303,8 +372,14 @@ export class MoleHypothesesFromHistory {
                         actorId: player,
                         role: moles.includes(player) ? Role.Mole : Role.Police,
                     })
-                    .probability((a) => votes[player] == a),
-            )
+                    .probability((a) => votes[player] == a)
+                contributions?.push({
+                    actorId: player,
+                    vote: votes[player],
+                    probability,
+                })
+                return probability
+            })
             .reduce((acc, p) => acc * p, 1)
     }
 }

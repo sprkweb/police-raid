@@ -35,10 +35,16 @@ function createHypotheses(
     return new MoleHypothesesFromHistory(modeledStrategy)
 }
 
-/** Shares hypotheses within one match for bots with the same model of others. */
-export function createBehavioralBrainFactory(): (
+/** Optional observation decorator; the default gameplay path is unchanged. */
+export type BehavioralStrategyObserver = (
+    strategy: LogitBehavioralStrategy,
     config: BotConfig & { algorithm: 'behavioral' },
-) => BotBrain {
+) => BehavioralStrategy
+
+/** Shares hypotheses within one match for bots with the same model of others. */
+export function createBehavioralBrainFactory(
+    observe?: BehavioralStrategyObserver,
+): (config: BotConfig & { algorithm: 'behavioral' }) => BotBrain {
     const hypothesesByModel = new Map<string, MoleHypothesesFromHistory>()
     return ({ level, precision, expectedOthersPrecision }) => {
         let utilityEstimator: ActionUtilityEstimator
@@ -65,7 +71,16 @@ export function createBehavioralBrainFactory(): (
         )
         return createBehavioralStrategyBrain(
             `level${level}`,
-            import.meta.env.DEV ? withBehavioralDebug(strategy) : strategy,
+            observe
+                ? observe(strategy, {
+                      algorithm: 'behavioral',
+                      level,
+                      precision,
+                      expectedOthersPrecision,
+                  })
+                : import.meta.env.DEV
+                  ? withBehavioralDebug(strategy)
+                  : strategy,
         )
     }
 }

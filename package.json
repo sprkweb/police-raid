@@ -6,6 +6,7 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
+        "bots": "node scripts/bots.mjs",
         "build": "tsc -b && vite build",
         "lint": "oxlint",
         "fmt": "oxfmt",

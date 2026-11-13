@@ -1,8 +1,11 @@
 import type { PlayerId } from '../../types/game'
-import { createBehavioralBrainFactory } from './behavioral/brain'
+import {
+    createBehavioralBrainFactory,
+    type BehavioralStrategyObserver,
+} from './behavioral/brain'
 import { createPandSBrain } from './pands'
 import { createRandomBrain } from './random'
-import type { BotBrain, BotConfig, CreateBotFactory } from './types'
+import type { BotBrain, BotConfig, BotFactory, CreateBotFactory } from './types'
 
 function validateConfig(config: BotConfig): void {
     switch (config.algorithm) {
@@ -30,7 +33,10 @@ function validateConfig(config: BotConfig): void {
 }
 
 /** A fixed roster and one append-only history. Never reuse across matches. */
-export const createBotFactory: CreateBotFactory = (configs) => {
+export function createBotFactory(
+    configs: Parameters<CreateBotFactory>[0],
+    observe?: BehavioralStrategyObserver,
+): BotFactory {
     const configMap = new Map<PlayerId, BotConfig>()
     for (const [playerId, config] of configs) {
         validateConfig(config)
@@ -38,7 +44,7 @@ export const createBotFactory: CreateBotFactory = (configs) => {
     }
 
     const brains = new Map<PlayerId, BotBrain>()
-    const createBehavioralBrain = createBehavioralBrainFactory()
+    const createBehavioralBrain = createBehavioralBrainFactory(observe)
 
     return {
         brainFor(actorId) {
