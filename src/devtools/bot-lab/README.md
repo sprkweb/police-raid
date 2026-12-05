@@ -144,3 +144,19 @@ samples, comparative significance, or a single score of human-like behavior.
 
 Fixed-history comparison, episode mining, optimization/training and a GUI are future
 extensions. This CLI supports observation and reproduction of played bot matches.
+
+## Engine speed benchmark
+
+```sh
+npm run bench:bots -- --games 200 --warmup 30 --seed 42
+npm run bench:bots -- --source /path/to/production-worktree --games 200
+```
+
+Runs complete five-player level1 matches using the selected source tree's lobby
+profile. Defaults to the current directory; use `--source` to measure a newer bot
+implementation than this research branch. Reports mean/median/p95 match time,
+throughput, and average raids/ballots. Each game uses a distinct reproducible seed.
+Timing includes engine construction, seating, and gameplay, and excludes Vite
+startup, module loading, warmup, diagnostics, and output. Discussion and animation
+waits are disabled. This measures synchronous engine CPU work without browser UI,
+network traffic, or human thinking time; it is not wall time for an interactive match.

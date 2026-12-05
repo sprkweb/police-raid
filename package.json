@@ -13,7 +13,8 @@
         "fmt:check": "oxfmt --check",
         "test": "vitest run",
         "test:watch": "vitest",
-        "preview": "vite preview"
+        "preview": "vite preview",
+        "bench:bots": "node scripts/bench-bots.mjs"
     },
     "dependencies": {
         "@metered-ca/realtime": "^1.2.0",
