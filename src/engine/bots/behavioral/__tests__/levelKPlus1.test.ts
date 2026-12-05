@@ -45,7 +45,7 @@ describe('LevelKPlus1Estimator', () => {
         },
     )
 
-    it('uses private viability only for the mole proposal bonus at both thresholds', () => {
+    it('adds a private bonus to sabotage-capable teams at both thresholds', () => {
         for (const [threshold, policeAB, moleAB, policeCD, moleCD] of [
             [1, -2 / 3, -1 / 6, 1, 1],
             [2, 22 / 15, 59 / 30, 2, 2],
@@ -67,13 +67,37 @@ describe('LevelKPlus1Estimator', () => {
                 moleIds: ['D', 'E'],
             })
             expect(changedPrivate).toEqual(police)
-            expect(
-                createEstimator().estimateTeamVote(
-                    voteCtx({ ...ctx, role: Role.Mole }),
-                ),
-            ).toEqual(createEstimator().estimateTeamVote(voteCtx(ctx)))
+            const estimator = createEstimator()
+            const policeVote = estimator.estimateTeamVote(voteCtx(ctx))
+            const moleVote = estimator.estimateTeamVote(
+                voteCtx({ ...ctx, role: Role.Mole }),
+            )
+            expect(moleVote[0].utility - policeVote[0].utility).toBeCloseTo(0.3)
+            expect(moleVote[1]).toEqual(policeVote[1])
         }
     })
+
+    it.each([Role.Police, Role.Mole])(
+        'agrees with level0 before observing any events for %s',
+        (role) => {
+            const level1 = createEstimator()
+            const level0 = new Level0Estimator()
+            const ctx = proposeCtx({ role })
+            const votes = voteCtx({ role })
+            const proposed = level1.estimateProposedTeam(ctx)
+            level0
+                .estimateProposedTeam(ctx)
+                .forEach(({ action, utility }, i) => {
+                    expect(proposed[i].action).toEqual(action)
+                    expect(proposed[i].utility).toBeCloseTo(utility)
+                })
+            const voted = level1.estimateTeamVote(votes)
+            level0.estimateTeamVote(votes).forEach(({ action, utility }, i) => {
+                expect(voted[i].action).toEqual(action)
+                expect(voted[i].utility).toBeCloseTo(utility)
+            })
+        },
+    )
 
     it('votes using team safety and the required sabotage threshold', () => {
         for (const [threshold, approval] of [
@@ -91,7 +115,7 @@ describe('LevelKPlus1Estimator', () => {
                 },
                 {
                     action: 'Reject',
-                    utility: expect.closeTo(threshold === 1 ? 0.2 : 0.7),
+                    utility: expect.closeTo(threshold === 1 ? 0.3 : 0.75),
                 },
             ])
         }
@@ -99,12 +123,12 @@ describe('LevelKPlus1Estimator', () => {
             create()
                 .strategyForTeamVote(voteCtx())
                 .probability((v) => v === 'Approve'),
-        ).toBeCloseTo(logistic(-31 / 15))
+        ).toBeCloseTo(logistic(-34 / 15))
         expect(
             create()
                 .strategyForTeamVote(voteCtx({ requiredSabotages: 2 }))
                 .probability((v) => v === 'Approve'),
-        ).toBeCloseTo(logistic(-2 / 15))
+        ).toBeCloseTo(logistic(-7 / 30))
     })
 
     it.each([Role.Police, Role.Mole])(
@@ -115,9 +139,11 @@ describe('LevelKPlus1Estimator', () => {
             expect(estimator.estimateTeamVote(ctx)).toEqual([
                 {
                     action: 'Approve',
-                    utility: expect.closeTo(1 / 6 - (1.2 * 5) / 6),
+                    utility: expect.closeTo(
+                        1 / 6 - (1.2 * 5) / 6 + (role === Role.Mole ? 0.3 : 0),
+                    ),
                 },
-                { action: 'Reject', utility: expect.closeTo(0.2) },
+                { action: 'Reject', utility: expect.closeTo(0.3) },
             ])
             const onTeam = estimator.estimateTeamVote({
                 ...ctx,
@@ -187,7 +213,7 @@ describe('LevelKPlus1Estimator', () => {
             strategy
                 .strategyForTeamVote(voteCtx(ctx))
                 .probability((vote) => vote === 'Approve'),
-        ).toBeCloseTo(logistic(-31 / 12))
+        ).toBeCloseTo(logistic(-17 / 6))
     })
 
     it('weighs attainable alternatives and increasingly costly rejections', () => {
@@ -267,12 +293,17 @@ describe('LevelKPlus1Estimator', () => {
         })
         expect(unsafe[0].utility).toBeLessThan(unsafe[1].utility)
         expect(safe[0].utility).toBeGreaterThan(safe[1].utility)
-        expect(unsafe[1].utility).toBeCloseTo(safe[1].utility)
+        expect(unsafe[1].utility).toBeGreaterThan(safe[1].utility)
         const late = estimator.estimateTeamVote({
             ...ctx,
             consecutiveRejections: 3,
         })
-        expect(late[0].utility).toBeLessThan(late[1].utility)
+        expect(late).toEqual(unsafe)
+        const strategy = new LogitBehavioralStrategy(2.5, estimator)
+        const p = strategy
+            .strategyForTeamVote({ ...ctx, consecutiveRejections: 3 })
+            .probability((vote) => vote === 'Approve')
+        expect(p).toBeCloseTo(logistic(-2.5))
     })
 
     it('falls back to level zero when history proves the actor is a mole', () => {

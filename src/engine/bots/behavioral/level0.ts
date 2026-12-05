@@ -15,74 +15,54 @@ import {
     type Utility,
 } from './logitQuantalResponse'
 import { combinations } from './math'
+import { proposalUtility, voteUtilities } from './teamUtilities'
+
+function choose(n: number, k: number): number {
+    if (k < 0 || k > n) return 0
+    let count = 1
+    for (let i = 1; i <= k; i++) count = (count * (n - i + 1)) / i
+    return count
+}
+
+// Under a uniform prior all teams with the same number of other players
+// are equally safe. The actor is treated as innocent in the public estimate.
+function priorSafety(
+    ctx: BotProposeContext | BotVoteContext,
+    othersOnTeam: number,
+): number {
+    const others = ctx.playerIds.length - 1
+    const moles = ctx.moleIds.length
+    let safe = 0
+    for (let i = 0; i < ctx.requiredSabotages; i++) {
+        safe +=
+            choose(othersOnTeam, i) * choose(others - othersOnTeam, moles - i)
+    }
+    return safe / choose(others, moles)
+}
 
 export class Level0Estimator implements ActionUtilityEstimator {
     // TODO: tune utilities using inspect
     estimateProposedTeam(
         ctx: BotProposeContext,
     ): readonly Utility<PlayerId[]>[] {
-        const teams = combinations(ctx.playerIds, ctx.teamSize)
-
-        return teams.map((team) => {
-            let utility = 0
-            const meOnTeam = team.includes(ctx.actorId)
-
-            if (ctx.role === Roles.Mole) {
-                // i'm a mole
-
-                // utility for another mole is smaller than myself
-                // also, multiple moles -> smaller utility
-                const molesCount = team.filter((p) =>
-                    ctx.moleIds.includes(p),
-                ).length
-
-                if (molesCount >= ctx.requiredSabotages)
-                    utility += 0.6 ** (molesCount - ctx.requiredSabotages + 1)
-                if (meOnTeam) utility += 0.5
-            } else {
-                // i'm a police
-                if (meOnTeam) utility += 1
-            }
-
-            return { action: team, utility }
-        })
+        const withSelf = priorSafety(ctx, ctx.teamSize - 1)
+        const withoutSelf = priorSafety(ctx, ctx.teamSize)
+        return combinations(ctx.playerIds, ctx.teamSize).map((team) => ({
+            action: team,
+            utility: proposalUtility(
+                ctx,
+                team,
+                team.includes(ctx.actorId) ? withSelf : withoutSelf,
+            ),
+        }))
     }
 
-    // TODO: tune utilities using inspect
     estimateTeamVote(ctx: BotVoteContext): readonly Utility<Vote>[] {
-        let utility = 0
-
-        const meOnTeam = ctx.proposedTeam.includes(ctx.actorId)
-
-        if (ctx.role === Roles.Mole) {
-            // i'm a mole
-
-            // utility for another mole is smaller than myself
-            // also, multiple moles -> smaller utility
-            const molesCount = ctx.proposedTeam.filter((p) =>
-                ctx.moleIds.includes(p),
-            ).length
-
-            if (molesCount >= ctx.requiredSabotages)
-                utility += 0.6 ** (molesCount - ctx.requiredSabotages + 1)
-            if (meOnTeam) utility += 0.9
-        } else {
-            // i'm a police
-            if (meOnTeam) utility += 1.5
-        }
-
-        // hammer
-        if (ctx.consecutiveRejections >= ctx.playerIds.length - 1) {
-            utility += ctx.role === Roles.Mole ? 1.4 : 2.5
-        }
-
-        // first round
-        if (ctx.currentRound === 1) utility += 1
-
-        return [
-            { action: 'Approve', utility },
-            { action: 'Reject', utility: 1 },
-        ]
+        const withSelf = priorSafety(ctx, ctx.proposedTeam.length - 1)
+        const safety = ctx.proposedTeam.includes(ctx.actorId)
+            ? withSelf
+            : priorSafety(ctx, ctx.proposedTeam.length)
+        return voteUtilities(ctx, safety, () => withSelf)
     }
 
     estimateRaidAction(ctx: BotRaidContext): readonly Utility<RaidAction>[] {

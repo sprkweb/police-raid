@@ -27,6 +27,7 @@ import {
 } from './logitQuantalResponse'
 import { combinations } from './math'
 import { MoleHypothesisSpace } from './moleHypotheses'
+import { proposalUtility, voteUtilities } from './teamUtilities'
 
 export class LevelKPlus1Estimator implements ActionUtilityEstimator {
     readonly hypotheses: MoleHypothesesFromHistory
@@ -77,17 +78,7 @@ export class LevelKPlus1Estimator implements ActionUtilityEstimator {
                     h.filter((m) => team.includes(m)).length <
                     ctx.requiredSabotages,
             )
-            const viable =
-                ctx.role === Role.Mole &&
-                ctx.moleIds.filter((m) => team.includes(m)).length >=
-                    ctx.requiredSabotages
-            return {
-                action: team,
-                utility:
-                    2 * safety +
-                    (viable ? 0.5 : 0) -
-                    (team.includes(ctx.actorId) ? 0 : 1.2 * (1 - safety)),
-            }
+            return { action: team, utility: proposalUtility(ctx, team, safety) }
         })
     }
 
@@ -106,42 +97,21 @@ export class LevelKPlus1Estimator implements ActionUtilityEstimator {
                 ctx.requiredSabotages,
         )
 
-        const hammer = ctx.consecutiveRejections >= ctx.playerIds.length - 1
-        const approvalUtility = hammer
-            ? safety + (ctx.role === Role.Mole ? 1.4 : 2.5)
-            : safety -
-              (ctx.proposedTeam.includes(ctx.actorId) ? 0 : 1.2 * (1 - safety))
-        if (hammer) {
-            return [
-                { action: 'Approve', utility: approvalUtility },
-                { action: 'Reject', utility: 1 - approvalUtility },
-            ]
-        }
-
-        // Approximate a continuation by the safest same-size team the actor
-        // could propose while participating, rather than the complement of the
-        // current team's safety. Delay becomes more costly near the hammer.
-        const alternatives = combinations(
-            ctx.playerIds.filter((id) => id !== ctx.actorId),
-            ctx.proposedTeam.length - 1,
-        )
-        const alternativeSafety = Math.max(
-            ...alternatives.map((others) =>
-                hypotheses.probability(
-                    (h) =>
-                        h.filter((m) => others.includes(m)).length <
-                        ctx.requiredSabotages,
+        return voteUtilities(ctx, safety, () => {
+            const alternatives = combinations(
+                ctx.playerIds.filter((id) => id !== ctx.actorId),
+                ctx.proposedTeam.length - 1,
+            )
+            return Math.max(
+                ...alternatives.map((others) =>
+                    hypotheses.probability(
+                        (h) =>
+                            h.filter((m) => others.includes(m)).length <
+                            ctx.requiredSabotages,
+                    ),
                 ),
-            ),
-        )
-        const rejectionUtility =
-            alternativeSafety -
-            Math.min(0.8, 0.3 * (ctx.consecutiveRejections + 1))
-
-        return [
-            { action: 'Approve', utility: approvalUtility },
-            { action: 'Reject', utility: rejectionUtility },
-        ]
+            )
+        })
     }
 
     estimateRaidAction(ctx: BotRaidContext): readonly Utility<RaidAction>[] {

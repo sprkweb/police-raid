@@ -16,86 +16,57 @@ describe('Level0Estimator', () => {
         for (const { action, utility } of utilities) {
             expect(action).toHaveLength(2)
             expect(new Set(action).size).toBe(2)
-            expect(utility).toBe(action.includes('C') ? 1 : 0)
+            expect(utility).toBeCloseTo(action.includes('C') ? 1 : -2 / 3)
         }
         expect(teams.count()).toBe(10)
         expect(
             teams.probability((t) => t.length === 2 && new Set(t).size === 2),
         ).toBeCloseTo(1)
         expect(teams.probability((t) => t.includes('C'))).toBeCloseTo(
-            (4 * Math.exp(2)) / (4 * Math.exp(2) + 6),
+            (4 * Math.exp(10 / 3)) / (4 * Math.exp(10 / 3) + 6),
         )
     })
 
-    it('balances self-inclusion, sufficient moles and redundant moles when proposing', () => {
-        const teams = strategy.strategyForTeamProposal(
-            proposeCtx({ actorId: 'A', role: Role.Mole }),
-        )
-        const probability = (team: string[]) =>
-            teams.probability((t) => t.join() === team.join())
-        // A+C: 0.6 + 0.5; B+C: 0.6; A+B: 0.36 + 0.5; C+D: 0.
-        expect(probability(['A', 'C']) / probability(['B', 'C'])).toBeCloseTo(
-            Math.exp(1),
-        )
-        expect(probability(['A', 'B']) / probability(['C', 'D'])).toBeCloseTo(
-            Math.exp(2 * 0.86),
-        )
-        const needsTwo = strategy.strategyForTeamProposal(
-            proposeCtx({ actorId: 'A', role: Role.Mole, requiredSabotages: 2 }),
-        )
+    it('gives the mole a private bonus only to teams that can sabotage', () => {
+        const ctx = proposeCtx({
+            actorId: 'A',
+            role: Role.Mole,
+            requiredSabotages: 2,
+        })
+        const police = strategy.strategyForTeamProposal({
+            ...ctx,
+            role: Role.Police,
+        })
+        const mole = strategy.strategyForTeamProposal(ctx)
+        const odds = (teams: typeof mole) =>
+            teams.probability((t) => t.join() === 'A,B') /
+            teams.probability((t) => t.join() === 'A,C')
+        expect(odds(police)).toBeCloseTo(1)
+        expect(odds(mole)).toBeCloseTo(Math.exp(1))
+    })
+
+    it('prefers a seat on the team and weighs the cost of another rejection without using history', () => {
+        const approve = (ctx: ReturnType<typeof voteCtx>) =>
+            strategy
+                .strategyForTeamVote(ctx)
+                .probability((v) => v === 'Approve')
+        const outside = voteCtx()
+        const inside = voteCtx({ proposedTeam: ['C', 'D'] })
+        expect(approve(outside)).toBeLessThan(0.5)
+        expect(approve(inside)).toBeGreaterThan(0.5)
         expect(
-            needsTwo.probability((t) => t.join() === 'A,B') /
-                needsTwo.probability((t) => t.join() === 'A,C'),
-        ).toBeCloseTo(Math.exp(1.2))
+            approve({ ...outside, consecutiveRejections: 3 }),
+        ).toBeGreaterThan(approve(outside))
+        expect(
+            approve({ ...outside, consecutiveRejections: 4 }),
+        ).toBeGreaterThan(0.99)
+        expect(approve({ ...inside, currentRound: 1 })).toBeCloseTo(
+            approve(inside),
+        )
+        expect(approve({ ...outside, requiredSabotages: 2 })).toBeGreaterThan(
+            approve(outside),
+        )
     })
-
-    it.each([
-        { overrides: {}, utility: 0 },
-        { overrides: { proposedTeam: ['C', 'D'] }, utility: 1.5 },
-        { overrides: { currentRound: 1 }, utility: 1 },
-        { overrides: { consecutiveRejections: 3 }, utility: 0 },
-        { overrides: { consecutiveRejections: 4 }, utility: 2.5 },
-        {
-            overrides: {
-                role: Role.Mole,
-                actorId: 'A',
-                proposedTeam: ['A', 'C'],
-            },
-            utility: 1.5,
-        },
-        { overrides: { role: Role.Mole, actorId: 'A' }, utility: 1.26 },
-        {
-            overrides: {
-                role: Role.Mole,
-                actorId: 'A',
-                requiredSabotages: 2,
-                proposedTeam: ['B', 'C'],
-            },
-            utility: 0,
-        },
-        {
-            overrides: {
-                role: Role.Mole,
-                actorId: 'A',
-                proposedTeam: ['C', 'D'],
-                consecutiveRejections: 4,
-            },
-            utility: 1.4,
-        },
-    ])(
-        'assigns approval utility $utility for $overrides',
-        ({ overrides, utility }) => {
-            expect(estimator.estimateTeamVote(voteCtx(overrides))).toEqual([
-                { action: 'Approve', utility: expect.closeTo(utility) },
-                { action: 'Reject', utility: 1 },
-            ])
-            expect(
-                strategy
-                    .strategyForTeamVote(voteCtx(overrides))
-                    .probability((v) => v === 'Approve'),
-            ).toBeCloseTo(logistic(2 * (utility - 1)))
-        },
-    )
 
     it('police always support', () => {
         expect(
