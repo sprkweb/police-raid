@@ -54,6 +54,7 @@ lobby:
     tacticRandom: 'Импровизация'
     tacticLevel0: 'Базовая подготовка'
     tacticLevel1: 'Оперативный анализ'
+    tacticLevel2RaidAware: 'Уровень 2: соперники учитывают рейды'
     tacticPandS: 'Старая школа'
     errorEnterName: 'Укажите позывной'
     errorEnterRoomCode: 'Введите номер дела'

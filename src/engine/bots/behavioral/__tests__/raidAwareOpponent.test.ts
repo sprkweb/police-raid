@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest'
 import type { GameEvent } from '../../../../types/game'
 import { Level0Estimator } from '../level0'
 import { LogitBehavioralStrategy } from '../logitQuantalResponse'
-import { createRaidAwareOpponent } from '../raidAwareOpponent'
+import { createRaidOnlyLevel1Strategy } from '../raidAwareOpponent'
 import { proposeCtx, raidCtx, voteCtx } from './fixtures'
 
 describe('raid-aware opponent', () => {
     const create = () => {
         const level0 = new LogitBehavioralStrategy(1.5, new Level0Estimator())
-        return { level0, model: createRaidAwareOpponent(level0) }
+        return { level0, model: createRaidOnlyLevel1Strategy(level0) }
     }
     const raid: GameEvent = {
         kind: 'raid',

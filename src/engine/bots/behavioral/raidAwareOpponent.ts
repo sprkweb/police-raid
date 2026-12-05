@@ -3,8 +3,8 @@ import type { BehavioralStrategy } from './behavioralStrategy'
 import { LevelKPlus1Estimator, MoleHypothesesFromHistory } from './levelKPlus1'
 import { LogitBehavioralStrategy } from './logitQuantalResponse'
 
-/** One match-local opponent model: condition on raids, not on social actions. */
-export function createRaidAwareOpponent(
+/** A Level 1 strategy whose beliefs update only on public raid results. */
+export function createRaidOnlyLevel1Strategy(
     level0: LogitBehavioralStrategy,
 ): BehavioralStrategy {
     const estimator = new LevelKPlus1Estimator(

@@ -17,6 +17,8 @@ export type BotConfig =
           level: number
           precision: number
           expectedOthersPrecision: number
+          /** Optional restriction of the modeled Level 1 at depth 2. */
+          opponentModel?: 'raid-only-level1'
       }
 
 /** Owns brains and algorithm resources for one match. */

@@ -112,6 +112,8 @@ describe('match bot factory', () => {
         { ...behavioral(), level: -1 },
         { ...behavioral(), level: 0.5 },
         { ...behavioral(), level: Infinity },
+        { ...behavioral(1), opponentModel: 'raid-only-level1' },
+        { ...behavioral(2), opponentModel: 'unknown' },
         { ...behavioral(), precision: -1 },
         { ...behavioral(), precision: NaN },
         { ...behavioral(), precision: Infinity },

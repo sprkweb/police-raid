@@ -13,6 +13,13 @@ function validateConfig(config: BotConfig): void {
             if (!Number.isInteger(config.level) || config.level < 0) {
                 throw new Error('Bot level must be a non-negative integer.')
             }
+            if (
+                config.opponentModel !== undefined &&
+                (config.level !== 2 ||
+                    config.opponentModel !== 'raid-only-level1')
+            )
+                throw new Error('Unsupported opponent model for bot level.')
+
             for (const value of [
                 config.precision,
                 config.expectedOthersPrecision,

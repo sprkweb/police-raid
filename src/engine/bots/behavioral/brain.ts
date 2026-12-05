@@ -1,4 +1,6 @@
 import type { BotConfig, BotBrain } from '../types'
+
+type BehavioralBotConfig = Extract<BotConfig, { algorithm: 'behavioral' }>
 import {
     createBehavioralStrategyBrain,
     type BehavioralStrategy,
@@ -10,21 +12,24 @@ import {
     LogitBehavioralStrategy,
     type ActionUtilityEstimator,
 } from './logitQuantalResponse'
-import { createRaidAwareOpponent } from './raidAwareOpponent'
+import { createRaidOnlyLevel1Strategy } from './raidAwareOpponent'
 
 /** Build hypotheses by modeling other players at each lower reasoning level. */
-function createHypotheses(
-    level: number,
-    expectedOthersPrecision: number,
-): MoleHypothesesFromHistory {
+function createHypotheses({
+    level,
+    expectedOthersPrecision,
+    opponentModel,
+}: BehavioralBotConfig): MoleHypothesesFromHistory {
     // first create level 0 strategy
     const level0 = new LogitBehavioralStrategy(
         expectedOthersPrecision,
         new Level0Estimator(),
     )
 
-    if (level === 1)
-        return new MoleHypothesesFromHistory(createRaidAwareOpponent(level0))
+    if (level === 2 && opponentModel === 'raid-only-level1')
+        return new MoleHypothesesFromHistory(
+            createRaidOnlyLevel1Strategy(level0),
+        )
 
     let modeledStrategy: BehavioralStrategy = level0
     for (let k = 1; k < level; k++) {
@@ -42,22 +47,24 @@ function createHypotheses(
 
 /** Shares hypotheses within one match for bots with the same model of others. */
 export function createBehavioralBrainFactory(): (
-    config: BotConfig & { algorithm: 'behavioral' },
+    config: BehavioralBotConfig,
 ) => BotBrain {
     const hypothesesByModel = new Map<string, MoleHypothesesFromHistory>()
-    return ({ level, precision, expectedOthersPrecision }) => {
+    return (config) => {
+        const { level, precision, expectedOthersPrecision, opponentModel } =
+            config
         let utilityEstimator: ActionUtilityEstimator
 
         if (level === 0) {
             utilityEstimator = new Level0Estimator()
         } else {
             // create an estimator based on the model of other players at level k reasoning
-            const modelKey = `${level}:${expectedOthersPrecision}`
+            const modelKey = `${level}:${expectedOthersPrecision}:${opponentModel ?? 'default'}`
             let hypotheses = hypothesesByModel.get(modelKey)
             if (!hypotheses) {
                 // Each model owns its nested hypotheses too; sharing across levels
                 // could expose later events while reconstructing an earlier decision.
-                hypotheses = createHypotheses(level, expectedOthersPrecision)
+                hypotheses = createHypotheses(config)
                 hypothesesByModel.set(modelKey, hypotheses)
             }
 
@@ -69,7 +76,9 @@ export function createBehavioralBrainFactory(): (
             utilityEstimator,
         )
         return createBehavioralStrategyBrain(
-            `level${level}`,
+            opponentModel === 'raid-only-level1'
+                ? 'level2-raid-aware'
+                : `level${level}`,
             import.meta.env.DEV ? withBehavioralDebug(strategy) : strategy,
         )
     }

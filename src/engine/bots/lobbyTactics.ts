@@ -35,6 +35,17 @@ export const LOBBY_BOT_TACTICS: readonly {
         },
     },
     {
+        id: 'level2-raid-aware',
+        labelKey: 'lobby.tacticLevel2RaidAware',
+        config: {
+            algorithm: 'behavioral',
+            level: 2,
+            opponentModel: 'raid-only-level1',
+            precision: DEFAULT_BOT_PRECISION,
+            expectedOthersPrecision: EXPECTED_OTHERS_PRECISION,
+        },
+    },
+    {
         id: 'pands',
         labelKey: 'lobby.tacticPandS',
         config: { algorithm: 'pands' },
