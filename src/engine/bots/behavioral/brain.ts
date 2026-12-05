@@ -10,6 +10,7 @@ import {
     LogitBehavioralStrategy,
     type ActionUtilityEstimator,
 } from './logitQuantalResponse'
+import { createRaidAwareOpponent } from './raidAwareOpponent'
 
 /** Build hypotheses by modeling other players at each lower reasoning level. */
 function createHypotheses(
@@ -17,11 +18,15 @@ function createHypotheses(
     expectedOthersPrecision: number,
 ): MoleHypothesesFromHistory {
     // first create level 0 strategy
-    let modeledStrategy: BehavioralStrategy = new LogitBehavioralStrategy(
+    const level0 = new LogitBehavioralStrategy(
         expectedOthersPrecision,
         new Level0Estimator(),
     )
 
+    if (level === 1)
+        return new MoleHypothesesFromHistory(createRaidAwareOpponent(level0))
+
+    let modeledStrategy: BehavioralStrategy = level0
     for (let k = 1; k < level; k++) {
         // then create level 1, 2, ... k strategies
         const hypotheses = new MoleHypothesesFromHistory(modeledStrategy)
