@@ -15,8 +15,9 @@ import {
     type Utility,
 } from './logitQuantalResponse'
 import { combinations } from './math'
-import { proposalUtility, voteUtilities } from './teamUtilities'
+import { proposalUtility, voteUtilities } from './utilityHeuristics'
 
+// choose computes the binomial coefficient "n choose k"
 function choose(n: number, k: number): number {
     if (k < 0 || k > n) return 0
     let count = 1
@@ -24,8 +25,10 @@ function choose(n: number, k: number): number {
     return count
 }
 
-// Under a uniform prior all teams with the same number of other players
-// are equally safe. The actor is treated as innocent in the public estimate.
+// priorSafety computes the probability that a team of size othersOnTeam
+// has fewer moles than the required sabotages, assuming the actor is innocent.
+// Because this is level 0, every team is treated as equally likely,
+// so this is just a combinatorial calculation.
 function priorSafety(
     ctx: BotProposeContext | BotVoteContext,
     othersOnTeam: number,

@@ -27,7 +27,7 @@ import {
 } from './logitQuantalResponse'
 import { combinations } from './math'
 import { MoleHypothesisEvidence, MoleHypothesisSpace } from './moleHypotheses'
-import { proposalUtility, voteUtilities } from './teamUtilities'
+import { proposalUtility, voteUtilities } from './utilityHeuristics'
 
 export class LevelKPlus1Estimator implements ActionUtilityEstimator {
     readonly hypotheses: MoleHypothesesFromHistory
@@ -50,9 +50,7 @@ export class LevelKPlus1Estimator implements ActionUtilityEstimator {
      * level 0 strategy
      */
     private getHypotheses(ctx: BotMatchContext): MoleHypothesisSpace {
-        // Condition the two components separately before pooling them.
-        // Moles also use the public pretense that they are innocent.
-        return this.hypotheses.getForActor(ctx)
+        return this.hypotheses.get(ctx, ctx.actorId)
     }
 
     estimateProposedTeam(
@@ -132,18 +130,13 @@ interface EventHypothesisContext {
 }
 
 /**
- * MoleHypothesesFromHistory returns hypotheses about moles based on event
- * history and other players' expected strategy. It caches the previous
- * hypotheses and automatically updates them when it sees new events in the
- * context. It assumes all the previous events stay the same. The hypotheses are
- * not specific to anyone's POV and can be reused between different bots (as
- * long as expected level k-1 strategy stays the same)
+ * Bots with the same model of other players share evidence from an append-only
+ * match history. Each query conditions that evidence on the requested
+ * viewpoint.
  */
 export class MoleHypothesesFromHistory {
     private previousLevelStrategy: BehavioralStrategy
-    private hypotheses: MoleHypothesisSpace | undefined
     private evidence: MoleHypothesisEvidence | undefined
-    private actorHypotheses = new Map<PlayerId, MoleHypothesisSpace>()
     private index: number
 
     private scores: { police: number; moles: number }
@@ -159,13 +152,17 @@ export class MoleHypothesesFromHistory {
         this.consecutiveRejections = 0
     }
 
-    get(ctx: BotMatchContext): MoleHypothesisSpace {
+    /** Omit actorId for public beliefs, or assume the given actor is innocent. */
+    get(ctx: BotMatchContext, actorId?: PlayerId): MoleHypothesisSpace {
+        this.updateEvidence(ctx)
+        return this.hypothesesFromEvidence(actorId)
+    }
+
+    private updateEvidence(ctx: BotMatchContext): void {
         this.evidence ??= MoleHypothesisEvidence.forPlayers(
             ctx.playerIds,
             ctx.moleIds.length,
         )
-        const changed =
-            this.hypotheses === undefined || this.index < ctx.history.length
 
         for (; this.index < ctx.history.length; this.index++) {
             const eventCtx = {
@@ -185,7 +182,7 @@ export class MoleHypothesesFromHistory {
             const event = ctx.history[this.index]
             switch (event.kind) {
                 case 'raid':
-                    this.evidence.observe(
+                    this.evidence = this.evidence.observe(
                         'raid',
                         (moles) => this.raidLikelihood(eventCtx, event, moles),
                         (moles) =>
@@ -205,13 +202,13 @@ export class MoleHypothesesFromHistory {
                     break
 
                 case 'proposal':
-                    this.evidence.observe('proposal', (moles) =>
+                    this.evidence = this.evidence.observe('proposal', (moles) =>
                         this.proposalLikelihood(eventCtx, event, moles),
                     )
                     break
 
                 case 'votes':
-                    this.evidence.observe('vote', (moles) =>
+                    this.evidence = this.evidence.observe('vote', (moles) =>
                         this.votesLikelihood(eventCtx, event, moles),
                     )
 
@@ -226,22 +223,32 @@ export class MoleHypothesesFromHistory {
                     break
             }
         }
-
-        if (changed) {
-            this.hypotheses = this.evidence.distribution()
-            this.actorHypotheses.clear()
-        }
-        return this.hypotheses!
     }
 
-    getForActor(ctx: BotMatchContext): MoleHypothesisSpace {
-        this.get(ctx)
-        let hypotheses = this.actorHypotheses.get(ctx.actorId)
-        if (!hypotheses) {
-            hypotheses = this.evidence!.distribution(ctx.actorId)
-            this.actorHypotheses.set(ctx.actorId, hypotheses)
-        }
-        return hypotheses
+    private hypothesesFromEvidence(actorId?: PlayerId): MoleHypothesisSpace {
+        let evidence = this.evidence!
+
+        if (actorId !== undefined)
+            // every player acts as if he is innocent
+            // so filter out hypotheses where he is a mole
+            evidence = evidence.filter((moles) => !moles.includes(actorId))
+
+        // probability based on raids only
+        const raidEvidence = evidence.normalize((e) => e.raid)
+        // probability based on behavioral reasoning (proposals and votes)
+        const withBehavioralEvidence = evidence.normalize(
+            (e) => e.raid + e.vote + e.proposal,
+        )
+
+        // mix the two distributions
+        return new MoleHypothesisSpace(
+            raidEvidence.map((h, i) => ({
+                ...h,
+                probability:
+                    0.7 * h.probability +
+                    0.3 * withBehavioralEvidence.samplePoints[i].probability,
+            })),
+        )
     }
 
     // P(raid | H) is a likelihood of the raid happening given the players are moles

@@ -24,11 +24,9 @@ export function withBehavioralDebug(
         const estimator = strategy.estimator
         if (estimator instanceof LevelKPlus1Estimator) {
             const model = estimator.hypotheses
-            const hypotheses = model.get(ctx)
             if (printedHistory.get(model) !== ctx.history.length) {
-                console.groupCollapsed(
-                    '[behavioral] Common hypotheses (before actor conditioning)',
-                )
+                const hypotheses = model.get(ctx)
+                console.groupCollapsed('[behavioral] Hypotheses')
                 console.table(
                     hypotheses.moleHypotheses.samplePoints.map(
                         ({ value, probability }) => ({

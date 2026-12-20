@@ -7,10 +7,10 @@ import { SampleSpace } from './sample'
 export class MoleHypothesisSpace {
     // Hypotheses about who are the moles
     // Each hypothesis is an array of moles PlayerId[]
-    moleHypotheses: SampleSpace<PlayerId[]>
+    readonly moleHypotheses: SampleSpace<readonly PlayerId[]>
 
     // Initialize with all possible hypotheses
-    constructor(moleHypotheses: SampleSpace<PlayerId[]>) {
+    constructor(moleHypotheses: SampleSpace<readonly PlayerId[]>) {
         this.moleHypotheses = moleHypotheses
     }
 
@@ -61,32 +61,23 @@ export class MoleHypothesisSpace {
 
 type EvidenceSource = 'raid' | 'vote' | 'proposal'
 
-interface HypothesisEvidence {
-    moles: PlayerId[]
+/**
+ * Sums of log P(event | mole assignment, preceding history), grouped by event
+ * kind.
+ */
+interface LogLikelihood {
+    moles: readonly PlayerId[]
     raid: number
     vote: number
     proposal: number
 }
 
-// Keep even tiny alternatives aligned across the two distributions.
-function normalizeLogWeights(weights: number[]): number[] {
-    if (!weights.length) return []
-    const max = Math.max(...weights)
-    if (!Number.isFinite(max)) {
-        throw new Error(
-            'Cannot normalize log weights without finite positive mass.',
-        )
-    }
-    const masses = weights.map((weight) => Math.exp(weight - max))
-    const sum = masses.reduce((a, b) => a + b, 0)
-    return masses.map((mass) => mass / sum)
-}
-
 export class MoleHypothesisEvidence {
-    private rows: HypothesisEvidence[]
+    // Each hypothesis is a possible team of moles, with log likelihoods for each event type
+    private readonly moleEvidence: readonly Readonly<LogLikelihood>[]
 
-    private constructor(rows: HypothesisEvidence[]) {
-        this.rows = rows
+    private constructor(moleEvidence: readonly Readonly<LogLikelihood>[]) {
+        this.moleEvidence = moleEvidence
     }
 
     static forPlayers(
@@ -104,34 +95,50 @@ export class MoleHypothesisEvidence {
         )
     }
 
+    // Discard impossible assignments and accumulate the new observation.
     observe(
         source: EvidenceSource,
         likelihood: (moles: readonly PlayerId[]) => number,
         possible?: (moles: readonly PlayerId[]) => boolean,
-    ): void {
-        if (possible) this.rows = this.rows.filter((row) => possible(row.moles))
-        for (const row of this.rows) {
-            row[source] += Math.log(likelihood(row.moles))
-        }
+    ): MoleHypothesisEvidence {
+        const evidence = possible
+            ? this.moleEvidence.filter((e) => possible(e.moles))
+            : this.moleEvidence
+
+        return new MoleHypothesisEvidence(
+            evidence.map((e) => ({
+                ...e,
+                [source]: e[source] + Math.log(likelihood(e.moles)),
+            })),
+        )
     }
 
-    distribution(actorId?: PlayerId): MoleHypothesisSpace {
-        // Condition each component before mixing. Never feed the pool back into evidence.
-        const rows =
-            actorId === undefined
-                ? this.rows
-                : this.rows.filter((row) => !row.moles.includes(actorId))
-        const raidOnly = normalizeLogWeights(rows.map((row) => row.raid))
-        const all = normalizeLogWeights(
-            rows.map((row) => row.raid + row.vote + row.proposal),
+    filter(F: (moles: readonly PlayerId[]) => boolean): MoleHypothesisEvidence {
+        return new MoleHypothesisEvidence(
+            this.moleEvidence.filter((evidence) => F(evidence.moles)),
         )
-        return new MoleHypothesisSpace(
-            new SampleSpace(
-                rows.map(({ moles }, i) => ({
-                    value: moles,
-                    probability: 0.7 * raidOnly[i] + 0.3 * all[i],
-                })),
-            ),
+    }
+
+    normalize(
+        weight: (hypothesis: Readonly<LogLikelihood>) => number,
+    ): SampleSpace<readonly PlayerId[]> {
+        const weights = this.moleEvidence.map(weight)
+        if (!weights.length) return new SampleSpace([])
+        const max = Math.max(...weights)
+        if (!Number.isFinite(max)) {
+            throw new Error(
+                'Cannot normalize log weights without finite positive mass.',
+            )
+        }
+        const masses = weights.map((weight) => Math.exp(weight - max))
+        const sum = masses.reduce((a, b) => a + b, 0)
+        const normalized = masses.map((mass) => mass / sum)
+
+        return new SampleSpace(
+            this.moleEvidence.map((evidence, i) => ({
+                value: evidence.moles,
+                probability: normalized[i],
+            })),
         )
     }
 }

@@ -54,7 +54,7 @@ function model(neutral = false, tiny = false): BehavioralStrategy {
 
 function actorBelief(history: readonly GameEvent[], strategy = model()) {
     const ctx = proposeCtx({ history })
-    return new MoleHypothesesFromHistory(strategy).getForActor(ctx)
+    return new MoleHypothesesFromHistory(strategy).get(ctx, ctx.actorId)
 }
 
 describe('raid / all-event history mixture', () => {
@@ -86,18 +86,19 @@ describe('raid / all-event history mixture', () => {
 
     it('accumulates original likelihoods without feeding pooled probabilities back', () => {
         const history = new MoleHypothesesFromHistory(model())
-        const first = history.getForActor(proposeCtx({ history: [proposal] }))
+        const firstCtx = proposeCtx({ history: [proposal] })
+        const first = history.get(firstCtx, firstCtx.actorId)
         expect(first.probability((h) => h.includes('A'))).toBeCloseTo(0.59, 12)
         const ctx = proposeCtx({ history: [proposal, proposal] })
-        const second = history.getForActor(ctx)
+        const second = history.get(ctx, ctx.actorId)
         // Qall(A)=16/17, QR(A)=1/2 after two four-to-one observations.
         expect(second.probability((h) => h.includes('A'))).toBeCloseTo(
             0.6323529411764706,
             12,
         )
-        expect(history.getForActor(ctx).moleHypotheses.samplePoints).toEqual(
-            second.moleHypotheses.samplePoints,
-        )
+        expect(
+            history.get(ctx, ctx.actorId).moleHypotheses.samplePoints,
+        ).toEqual(second.moleHypotheses.samplePoints)
         expect(second.moleHypotheses.samplePoints).toEqual(
             actorBelief(ctx.history).moleHypotheses.samplePoints,
         )
@@ -143,7 +144,7 @@ describe('raid / all-event history mixture', () => {
         })
         const history = new MoleHypothesesFromHistory(model())
         expect(history.get(ctx).probability((h) => h.join() === 'A,B')).toBe(1)
-        expect(history.getForActor(ctx).count()).toBe(0)
+        expect(history.get(ctx, ctx.actorId).count()).toBe(0)
         const estimator = new LevelKPlus1Estimator(history)
         const baseline = new Level0Estimator()
         expect(estimator.estimateProposedTeam(ctx)).toEqual(
@@ -159,11 +160,11 @@ describe('raid / all-event history mixture', () => {
             role: Role.Mole,
             history: [proposal, raid(1)],
         })
-        const a = new MoleHypothesesFromHistory(model()).getForActor(ctx)
-        const b = new MoleHypothesesFromHistory(model()).getForActor({
-            ...ctx,
-            moleIds: ['D', 'E'],
-        })
+        const a = new MoleHypothesesFromHistory(model()).get(ctx, ctx.actorId)
+        const b = new MoleHypothesesFromHistory(model()).get(
+            { ...ctx, moleIds: ['D', 'E'] },
+            ctx.actorId,
+        )
         expect(a.moleHypotheses.samplePoints).toEqual(
             b.moleHypotheses.samplePoints,
         )
@@ -241,7 +242,7 @@ describe('raid / all-event history mixture', () => {
             moleIds: ['A', 'B', 'D'],
             history,
         })
-        const q = new MoleHypothesesFromHistory(strategy).getForActor(ctx)
+        const q = new MoleHypothesesFromHistory(strategy).get(ctx, ctx.actorId)
         expect(q.count()).toBe(10)
         expect(
             q.probability((h) => h.join() === 'A,B,D') /

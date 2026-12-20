@@ -38,47 +38,78 @@ describe('MoleHypothesisSpace', () => {
 })
 
 describe('MoleHypothesisEvidence', () => {
-    it('accumulates each source separately and pools normalized likelihood products', () => {
-        const evidence = MoleHypothesisEvidence.forPlayers(['A', 'B', 'C'], 1)
-        const isA = (moles: readonly string[]) => moles.includes('A')
-        evidence.observe('raid', (h) => (isA(h) ? 0.8 : 0.2))
-        evidence.observe('vote', (h) => (isA(h) ? 0.1 : 0.5))
-        evidence.observe('proposal', (h) => (isA(h) ? 0.3 : 0.6))
-        evidence.observe('vote', (h) => (isA(h) ? 0.2 : 0.4))
-        expect(evidence['rows'][0]).toEqual({
-            moles: ['A'],
-            raid: Math.log(0.8),
-            vote: Math.log(0.1) + Math.log(0.2),
-            proposal: Math.log(0.3),
-        })
-        const a = 0.8 * 0.1 * 0.3 * 0.2
-        const b = 0.2 * 0.5 * 0.6 * 0.4
-        expect(evidence.distribution('C').probability(isA)).toBeCloseTo(
-            0.7 * 0.8 + (0.3 * a) / (a + b),
+    const isA = (moles: readonly string[]) => moles.includes('A')
+
+    it('accumulates likelihoods by source and preserves earlier observations', () => {
+        const prior = MoleHypothesisEvidence.forPlayers(['A', 'B', 'C'], 1)
+        const first = prior
+            .observe('raid', (h) => (isA(h) ? 0.8 : 0.2))
+            .observe('vote', (h) => (isA(h) ? 0.1 : 0.5))
+        const updated = first
+            .observe('proposal', (h) => (isA(h) ? 0.3 : 0.6))
+            .observe('vote', (h) => (isA(h) ? 0.2 : 0.4))
+
+        expect(prior.normalize((e) => e.raid).probability(isA)).toBeCloseTo(
+            1 / 3,
             12,
         )
-        expect(evidence.distribution().probability(isA)).toBeCloseTo(
-            (0.7 * 0.8) / 1.2 + (0.3 * a) / (a + 2 * b),
+        expect(first.normalize((e) => e.vote).probability(isA)).toBeCloseTo(
+            0.1 / 1.1,
             12,
         )
+        expect(updated.normalize((e) => e.raid).probability(isA)).toBeCloseTo(
+            0.8 / 1.2,
+            12,
+        )
+        expect(updated.normalize((e) => e.vote).probability(isA)).toBeCloseTo(
+            0.02 / 0.42,
+            12,
+        )
+        expect(
+            updated.normalize((e) => e.proposal).probability(isA),
+        ).toBeCloseTo(0.3 / 1.5, 12)
+    })
+
+    it('conditions a view without discarding hypotheses from the original evidence', () => {
+        const evidence = MoleHypothesisEvidence.forPlayers(
+            ['A', 'B', 'C'],
+            1,
+        ).observe('raid', (h) => (isA(h) ? 0.8 : 0.2))
+        const filtered = evidence.filter((h) => !h.includes('C'))
+        expect(filtered.normalize((e) => e.raid).probability(isA)).toBeCloseTo(
+            0.8,
+            12,
+        )
+        expect(evidence.normalize((e) => e.raid).count()).toBe(3)
+        expect(
+            evidence
+                .filter(() => false)
+                .normalize((e) => e.raid)
+                .count(),
+        ).toBe(0)
     })
 
     it('recovers tiny likelihoods even after normalization underflows', () => {
-        const evidence = MoleHypothesisEvidence.forPlayers(['A', 'B'], 1)
-        const isA = (h: readonly string[]) => h.includes('A')
+        let evidence = MoleHypothesisEvidence.forPlayers(['A', 'B'], 1)
         for (let i = 0; i < 100; i++)
-            evidence.observe('raid', (h) => (isA(h) ? 1e-10 : 1e-20))
-        expect(evidence.distribution().probability(isA)).toBe(1)
-        expect(evidence.distribution('A').count()).toBe(1)
+            evidence = evidence.observe('raid', (h) => (isA(h) ? 1e-10 : 1e-20))
+        const skewed = evidence.normalize((e) => e.raid)
+        expect(skewed.count()).toBe(2)
+        expect(skewed.probability((h) => h.includes('B'))).toBe(0)
         for (let i = 0; i < 100; i++)
-            evidence.observe('raid', (h) => (isA(h) ? 1e-20 : 1e-10))
-        expect(evidence.distribution().probability(isA)).toBeCloseTo(0.5, 9)
+            evidence = evidence.observe('raid', (h) => (isA(h) ? 1e-20 : 1e-10))
+        expect(evidence.normalize((e) => e.raid).probability(isA)).toBeCloseTo(
+            0.5,
+            9,
+        )
     })
 
     it('rejects nonempty evidence with no positive mass', () => {
-        const evidence = MoleHypothesisEvidence.forPlayers(['A', 'B'], 1)
-        evidence.observe('proposal', () => 0)
-        expect(() => evidence.distribution()).toThrow(
+        const evidence = MoleHypothesisEvidence.forPlayers(
+            ['A', 'B'],
+            1,
+        ).observe('proposal', () => 0)
+        expect(() => evidence.normalize((e) => e.proposal)).toThrow(
             'Cannot normalize log weights',
         )
     })

@@ -418,14 +418,13 @@ const proposal: GameEvent = {
 }
 
 describe('MoleHypothesesFromHistory', () => {
-    it('starts with uniform priors and caches repeated reads', () => {
+    it('starts with uniform priors before any observations', () => {
         const strategy = model()
         const history = new MoleHypothesesFromHistory(strategy)
         const ctx = proposeCtx()
         const prior = history.get(ctx)
         expect(prior.count()).toBe(10)
         expect(prior.probability((h) => h.includes('A'))).toBeCloseTo(0.4)
-        expect(history.get(ctx)).toBe(prior)
         expect(strategy.strategyForRaidAction).not.toHaveBeenCalled()
         expect(strategy.strategyForTeamProposal).not.toHaveBeenCalled()
         expect(strategy.strategyForTeamVote).not.toHaveBeenCalled()
@@ -572,9 +571,13 @@ describe('MoleHypothesesFromHistory', () => {
             strategy.strategyForTeamProposal.mock.calls.length +
             strategy.strategyForTeamVote.mock.calls.length +
             strategy.strategyForRaidAction.mock.calls.length
-        expect(history.get(proposeCtx({ history: [...events] }))).toBe(
-            posterior,
-        )
+        const ctx = proposeCtx({ history: [...events] })
+        for (const actorId of ['A', 'B']) {
+            const personal = history.get(ctx, actorId)
+            expect(personal.probability((h) => h.includes(actorId))).toBe(0)
+            expect(personal.probability(() => true)).toBeCloseTo(1)
+        }
+        expect(history.get(ctx)).toEqual(posterior)
         expect(
             strategy.strategyForTeamProposal.mock.calls.length +
                 strategy.strategyForTeamVote.mock.calls.length +
