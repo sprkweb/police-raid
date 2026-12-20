@@ -48,13 +48,13 @@ describe('bot match lifecycle', () => {
         expect(create).not.toHaveBeenCalled()
         engine.startGameWithBots()
         expect(create).toHaveBeenCalledTimes(1)
-        expect(create.mock.calls[0][0].get(botId)).toEqual(profile(0))
+        expect(create.mock.calls[0][0].get(botId)).toEqual(profile(1))
         engine.startGame()
         engine.startGameWithBots()
         expect(create).toHaveBeenCalledTimes(1)
     })
 
-    it('snapshots overrides and defaults unconfigured bots to level 0', () => {
+    it('snapshots overrides and defaults unconfigured bots to level 1', () => {
         const { create, factories } = observeFactory()
         const custom: BotConfig = {
             algorithm: 'behavioral',
@@ -84,7 +84,7 @@ describe('bot match lifecycle', () => {
         expect(configs.get(`${BOT_ID_PREFIX}2`)).toEqual({
             algorithm: 'random',
         })
-        expect(configs.get(`${BOT_ID_PREFIX}3`)).toEqual(profile(0))
+        expect(configs.get(`${BOT_ID_PREFIX}3`)).toEqual(profile(1))
         expect(configs.get('host')).toEqual(profile(0))
         expect(factories[0].brainFor(botId).id).toBe('level2')
     })
@@ -111,8 +111,8 @@ describe('bot match lifecycle', () => {
         expect(create).toHaveBeenCalledTimes(2)
         expect(factories[1]).not.toBe(factories[0])
         expect(factories[1].brainFor(botId)).not.toBe(oldBrain)
-        expect(factories[0].brainFor(botId).id).toBe('level0')
-        expect(factories[1].brainFor(botId).id).toBe('level0')
+        expect(factories[0].brainFor(botId).id).toBe('level1')
+        expect(factories[1].brainFor(botId).id).toBe('level1')
         expect(ctx.getState().history).toEqual([])
     })
 
@@ -126,7 +126,7 @@ describe('bot match lifecycle', () => {
         ctx.engine.removePlayer('p2')
         ctx.engine.startGame()
         expect(create.mock.calls[1][0].has('p2')).toBe(false)
-        expect(create.mock.calls[1][0].get(botId)).toEqual(profile(0))
+        expect(create.mock.calls[1][0].get(botId)).toEqual(profile(1))
     })
 
     it('discards real behavioral caches after a complete bot match', () => {
@@ -137,6 +137,7 @@ describe('bot match lifecycle', () => {
             timersEnabled: true,
             botConfigsBySeat: { [botId]: profile(2) },
         })
+        ctx.engine.setBotBrainId('level0')
         ctx.engine.startGameWithBots()
         for (
             let i = 0;
@@ -304,9 +305,9 @@ describe('lobby reinforcement tactics', () => {
         ).toBeCloseTo(0.9914225146, 9)
     })
 
-    it('defaults to level0 and accepts only available tactics in the lobby', () => {
+    it('defaults to level1 and accepts only available tactics in the lobby', () => {
         const { engine } = createTestEngine('host', 'Host')
-        expect(engine.getState().botBrainId).toBe('level0')
+        expect(engine.getState().botBrainId).toBe('level1')
         engine.setBotBrainId('random')
         expect(engine.getState().botBrainId).toBe('random')
         engine.setBotBrainId('unknown')
