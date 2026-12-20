@@ -278,11 +278,13 @@ export class MoleHypothesesFromHistory {
                     proposedTeam: team,
                     proposerId: raid.proposerId,
                 })
-            const p = hisStrategy.probability((a) => a == 'Sabotage')
+            const sabotage = hisStrategy.probability((a) => a === 'Sabotage')
+            // Subtracting from one loses tiny but possible support probabilities.
+            const support = hisStrategy.probability((a) => a === 'Support')
 
             for (let j = molesInTeam.length; j >= 1; j--)
-                dp[j] = dp[j - 1] * p + dp[j] * (1 - p)
-            dp[0] *= 1 - p
+                dp[j] = dp[j - 1] * sabotage + dp[j] * support
+            dp[0] *= support
         }
 
         return dp[sabotageCount]

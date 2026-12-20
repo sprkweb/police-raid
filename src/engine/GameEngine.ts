@@ -518,8 +518,13 @@ export class GameEngine {
         const numPlayers = this.state.players.length
         if (!isSupportedPlayerCount(numPlayers)) return
         if (
+            !Array.isArray(team) ||
             team.length !==
-            requiredTeamSize(numPlayers, this.state.currentRound)
+                requiredTeamSize(numPlayers, this.state.currentRound) ||
+            new Set(team).size !== team.length ||
+            !team.every((id) =>
+                this.state.players.some((player) => player.id === id),
+            )
         )
             return
 

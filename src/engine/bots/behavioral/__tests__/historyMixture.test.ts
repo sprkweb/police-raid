@@ -214,6 +214,14 @@ describe('raid / all-event history mixture', () => {
         }
     })
 
+    it('retains a possible clean raid when sabotage probability rounds to one', () => {
+        const strategy = new LogitBehavioralStrategy(30, new Level0Estimator())
+        // Two sabotages identify A and B. A then supports a raid with C and D.
+        const q = actorBelief([raid(2), raid(0, ['A', 'C', 'D'])], strategy)
+        expect(q.count()).toBe(1)
+        expect(q.probability((h) => h.join() === 'A,B')).toBeCloseTo(1)
+    })
+
     it('uses historical terminal scores for raid likelihoods, including threshold two', () => {
         const strategy = new LogitBehavioralStrategy(2.5, new Level0Estimator())
         // At the first raid score is 0:0 even though current score is 2:0.
