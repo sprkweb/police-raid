@@ -26,7 +26,8 @@ import {
     type Utility,
 } from './logitQuantalResponse'
 import { combinations } from './math'
-import { MoleHypothesisSpace } from './moleHypotheses'
+import { MoleHypothesisEvidence, MoleHypothesisSpace } from './moleHypotheses'
+import { proposalUtility, voteUtilities } from './utilityHeuristics'
 
 export class LevelKPlus1Estimator implements ActionUtilityEstimator {
     readonly hypotheses: MoleHypothesesFromHistory
@@ -49,14 +50,7 @@ export class LevelKPlus1Estimator implements ActionUtilityEstimator {
      * level 0 strategy
      */
     private getHypotheses(ctx: BotMatchContext): MoleHypothesisSpace {
-        return (
-            this.hypotheses
-                .get(ctx)
-
-                // likelihood of me being mole == 0
-                // even if I were a mole, I'd act from a position that I am not
-                .bayesianInference((h) => (h.includes(ctx.actorId) ? 0 : 1))
-        )
+        return this.hypotheses.get(ctx, ctx.actorId)
     }
 
     estimateProposedTeam(
@@ -71,15 +65,14 @@ export class LevelKPlus1Estimator implements ActionUtilityEstimator {
 
         const teams = combinations(ctx.playerIds, ctx.teamSize)
 
-        return teams.map((team) => ({
-            action: team,
-            utility: hypotheses.probability(
-                // probability that there are not enough moles to sabotage
+        return teams.map((team) => {
+            const safety = hypotheses.probability(
                 (h) =>
                     h.filter((m) => team.includes(m)).length <
                     ctx.requiredSabotages,
-            ),
-        }))
+            )
+            return { action: team, utility: proposalUtility(ctx, team, safety) }
+        })
     }
 
     estimateTeamVote(ctx: BotVoteContext): readonly Utility<Vote>[] {
@@ -90,22 +83,28 @@ export class LevelKPlus1Estimator implements ActionUtilityEstimator {
             return this.level0Estimator.estimateTeamVote(ctx)
         }
 
-        let utility = hypotheses.probability(
+        const safety = hypotheses.probability(
             // probability that there are not enough moles to sabotage
             (h) =>
                 h.filter((m) => ctx.proposedTeam.includes(m)).length <
                 ctx.requiredSabotages,
         )
 
-        // hammer
-        if (ctx.consecutiveRejections >= ctx.playerIds.length - 1) {
-            utility += ctx.role === Role.Mole ? 1.4 : 2.5
-        }
-
-        return [
-            { action: 'Approve', utility: utility },
-            { action: 'Reject', utility: 1 - utility },
-        ]
+        return voteUtilities(ctx, safety, () => {
+            const alternatives = combinations(
+                ctx.playerIds.filter((id) => id !== ctx.actorId),
+                ctx.proposedTeam.length - 1,
+            )
+            return Math.max(
+                ...alternatives.map((others) =>
+                    hypotheses.probability(
+                        (h) =>
+                            h.filter((m) => others.includes(m)).length <
+                            ctx.requiredSabotages,
+                    ),
+                ),
+            )
+        })
     }
 
     estimateRaidAction(ctx: BotRaidContext): readonly Utility<RaidAction>[] {
@@ -131,16 +130,13 @@ interface EventHypothesisContext {
 }
 
 /**
- * MoleHypothesesFromHistory returns hypotheses about moles based on event
- * history and other players' expected strategy. It caches the previous
- * hypotheses and automatically updates them when it sees new events in the
- * context. It assumes all the previous events stay the same. The hypotheses are
- * not specific to anyone's POV and can be reused between different bots (as
- * long as expected level k-1 strategy stays the same)
+ * Bots with the same model of other players share evidence from an append-only
+ * match history. Each query conditions that evidence on the requested
+ * viewpoint.
  */
 export class MoleHypothesesFromHistory {
     private previousLevelStrategy: BehavioralStrategy
-    private hypotheses: MoleHypothesisSpace | undefined
+    private evidence: MoleHypothesisEvidence | undefined
     private index: number
 
     private scores: { police: number; moles: number }
@@ -156,13 +152,17 @@ export class MoleHypothesesFromHistory {
         this.consecutiveRejections = 0
     }
 
-    get(ctx: BotMatchContext): MoleHypothesisSpace {
-        if (this.hypotheses === undefined) {
-            this.hypotheses = MoleHypothesisSpace.forPlayers(
-                ctx.playerIds,
-                ctx.moleIds.length,
-            )
-        }
+    /** Omit actorId for public beliefs, or assume the given actor is innocent. */
+    get(ctx: BotMatchContext, actorId?: PlayerId): MoleHypothesisSpace {
+        this.updateEvidence(ctx)
+        return this.hypothesesFromEvidence(actorId)
+    }
+
+    private updateEvidence(ctx: BotMatchContext): void {
+        this.evidence ??= MoleHypothesisEvidence.forPlayers(
+            ctx.playerIds,
+            ctx.moleIds.length,
+        )
 
         for (; this.index < ctx.history.length; this.index++) {
             const eventCtx = {
@@ -182,8 +182,12 @@ export class MoleHypothesesFromHistory {
             const event = ctx.history[this.index]
             switch (event.kind) {
                 case 'raid':
-                    this.hypotheses = this.hypotheses.bayesianInference(
+                    this.evidence = this.evidence.observe(
+                        'raid',
                         (moles) => this.raidLikelihood(eventCtx, event, moles),
+                        (moles) =>
+                            moles.filter((m) => event.team.includes(m))
+                                .length >= event.sabotageCount,
                     )
 
                     if (
@@ -198,15 +202,14 @@ export class MoleHypothesesFromHistory {
                     break
 
                 case 'proposal':
-                    this.hypotheses = this.hypotheses.bayesianInference(
-                        (moles) =>
-                            this.proposalLikelihood(eventCtx, event, moles),
+                    this.evidence = this.evidence.observe('proposal', (moles) =>
+                        this.proposalLikelihood(eventCtx, event, moles),
                     )
                     break
 
                 case 'votes':
-                    this.hypotheses = this.hypotheses.bayesianInference(
-                        (moles) => this.votesLikelihood(eventCtx, event, moles),
+                    this.evidence = this.evidence.observe('vote', (moles) =>
+                        this.votesLikelihood(eventCtx, event, moles),
                     )
 
                     if (
@@ -220,8 +223,32 @@ export class MoleHypothesesFromHistory {
                     break
             }
         }
+    }
 
-        return this.hypotheses
+    private hypothesesFromEvidence(actorId?: PlayerId): MoleHypothesisSpace {
+        let evidence = this.evidence!
+
+        if (actorId !== undefined)
+            // every player acts as if he is innocent
+            // so filter out hypotheses where he is a mole
+            evidence = evidence.filter((moles) => !moles.includes(actorId))
+
+        // probability based on raids only
+        const raidEvidence = evidence.normalize((e) => e.raid)
+        // probability based on behavioral reasoning (proposals and votes)
+        const withBehavioralEvidence = evidence.normalize(
+            (e) => e.raid + e.vote + e.proposal,
+        )
+
+        // mix the two distributions
+        return new MoleHypothesisSpace(
+            raidEvidence.map((h, i) => ({
+                ...h,
+                probability:
+                    0.7 * h.probability +
+                    0.3 * withBehavioralEvidence.samplePoints[i].probability,
+            })),
+        )
     }
 
     // P(raid | H) is a likelihood of the raid happening given the players are moles
@@ -251,11 +278,12 @@ export class MoleHypothesesFromHistory {
                     proposedTeam: team,
                     proposerId: raid.proposerId,
                 })
-            const p = hisStrategy.probability((a) => a == 'Sabotage')
+            const sabotage = hisStrategy.probability((a) => a === 'Sabotage')
+            const support = hisStrategy.probability((a) => a === 'Support')
 
             for (let j = molesInTeam.length; j >= 1; j--)
-                dp[j] = dp[j - 1] * p + dp[j] * (1 - p)
-            dp[0] *= 1 - p
+                dp[j] = dp[j - 1] * sabotage + dp[j] * support
+            dp[0] *= support
         }
 
         return dp[sabotageCount]

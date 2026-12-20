@@ -188,6 +188,26 @@ describe('GameEngine discussion / proposing', () => {
         expect(ctx.getState().currentProposedTeam).toHaveLength(2)
     })
 
+    it('rejects duplicate and unknown players before Level 1 bots vote', () => {
+        const ctx = createTestEngine('host', 'Ada')
+        ctx.engine.setBotBrainId('level1')
+        ctx.engine.startGameWithBots()
+        beginProposing(ctx)
+
+        for (const team of [
+            ['host', 'host'],
+            ['host', 'unknown'],
+        ]) {
+            ctx.engine.proposeTeam('host', team)
+            expect(ctx.getState().phase).toBe(GamePhase.ProposingTeam)
+            expect(ctx.getState().history).toHaveLength(0)
+        }
+
+        proposeValidTeam(ctx)
+        expect(ctx.getState().phase).toBe(GamePhase.VotingOnTeam)
+        expect(Object.keys(ctx.getState().teamVotes)).toHaveLength(4)
+    })
+
     it('skipProposal advances the proposer without counting a rejection', () => {
         const ctx = startWithPlayers(5, {
             random: createSequenceRandom([0, 0, 0, 0, 0]),

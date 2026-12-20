@@ -20,7 +20,7 @@ export class SampleSpace<T> {
             .reduce((acc, s) => acc + s.probability, 0)
     }
 
-    map(F: (s: Sample<T>) => Sample<T>): SampleSpace<T> {
+    map(F: (s: Sample<T>, index: number) => Sample<T>): SampleSpace<T> {
         return new SampleSpace(this.samplePoints.map(F))
     }
 
