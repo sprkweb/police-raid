@@ -1,6 +1,6 @@
 import type { PlayerId } from '../../../types/game'
 import { combinations } from './math'
-import { LogSampleSpace, SampleSpace } from './sample'
+import { SampleSpace } from './sample'
 
 // MoleHypothesisSpace is a hypotheses space
 // where each hypothesis is a possible team of moles
@@ -59,67 +59,77 @@ export class MoleHypothesisSpace {
     }
 }
 
-/**
- * Independent raid-only and full-evidence posteriors, pooled after
- * conditioning.
- */
-export class MoleHypothesisEvidence {
-    private raidEvidence: LogSampleSpace<PlayerId[]>
-    private allEvidence: LogSampleSpace<PlayerId[]>
+type EvidenceSource = 'raid' | 'vote' | 'proposal'
 
-    private constructor(prior: LogSampleSpace<PlayerId[]>) {
-        this.raidEvidence = prior
-        this.allEvidence = prior
+interface HypothesisEvidence {
+    moles: PlayerId[]
+    raid: number
+    vote: number
+    proposal: number
+}
+
+// Keep even tiny alternatives aligned across the two distributions.
+function normalizeLogWeights(weights: number[]): number[] {
+    if (!weights.length) return []
+    const max = Math.max(...weights)
+    if (!Number.isFinite(max)) {
+        throw new Error(
+            'Cannot normalize log weights without finite positive mass.',
+        )
+    }
+    const masses = weights.map((weight) => Math.exp(weight - max))
+    const sum = masses.reduce((a, b) => a + b, 0)
+    return masses.map((mass) => mass / sum)
+}
+
+export class MoleHypothesisEvidence {
+    private rows: HypothesisEvidence[]
+
+    private constructor(rows: HypothesisEvidence[]) {
+        this.rows = rows
     }
 
     static forPlayers(
         playerIds: readonly PlayerId[],
         moleCount: number,
     ): MoleHypothesisEvidence {
-        const prior = LogSampleSpace.from(
-            MoleHypothesisSpace.forPlayers(playerIds, moleCount).moleHypotheses,
+        // The uniform prior cancels when normalizing log likelihoods.
+        return new MoleHypothesisEvidence(
+            combinations(playerIds, moleCount).map((moles) => ({
+                moles,
+                raid: 0,
+                vote: 0,
+                proposal: 0,
+            })),
         )
-        return new MoleHypothesisEvidence(prior)
     }
 
     observe(
+        source: EvidenceSource,
         likelihood: (moles: readonly PlayerId[]) => number,
-        isRaid: boolean,
-        possible: (moles: readonly PlayerId[]) => boolean,
+        possible?: (moles: readonly PlayerId[]) => boolean,
     ): void {
-        // Physical exclusions apply to both channels and never recover.
-        this.raidEvidence = this.raidEvidence.condition(possible)
-        this.allEvidence = this.allEvidence.condition(possible)
-        // Evaluate once per hypothesis, as both channels use the same likelihood.
-        const likelihoods = new Map<PlayerId[], number>()
-        const cachedLikelihood = (moles: PlayerId[]) => {
-            let value = likelihoods.get(moles)
-            if (value === undefined) {
-                value = likelihood(moles)
-                likelihoods.set(moles, value)
-            }
-            return value
+        if (possible) this.rows = this.rows.filter((row) => possible(row.moles))
+        for (const row of this.rows) {
+            row[source] += Math.log(likelihood(row.moles))
         }
-        this.allEvidence = this.allEvidence.bayesianInference(cachedLikelihood)
-        if (isRaid)
-            this.raidEvidence =
-                this.raidEvidence.bayesianInference(cachedLikelihood)
     }
 
     distribution(actorId?: PlayerId): MoleHypothesisSpace {
-        const innocent = (moles: PlayerId[]) =>
-            actorId === undefined || !moles.includes(actorId)
-        const raid = this.raidEvidence.condition(innocent).normalize()
-        const all = this.allEvidence.condition(innocent).normalize()
-        // Both channels retain the same hypotheses in the same order. Mix only
-        // their normalized distributions; never feed the pool back into evidence.
+        // Condition each component before mixing. Never feed the pool back into evidence.
+        const rows =
+            actorId === undefined
+                ? this.rows
+                : this.rows.filter((row) => !row.moles.includes(actorId))
+        const raidOnly = normalizeLogWeights(rows.map((row) => row.raid))
+        const all = normalizeLogWeights(
+            rows.map((row) => row.raid + row.vote + row.proposal),
+        )
         return new MoleHypothesisSpace(
             new SampleSpace(
-                raid.samplePoints.map(({ value, probability }, i) => ({
-                    value,
-                    probability:
-                        0.7 * probability +
-                        0.3 * all.samplePoints[i].probability,
+                rows.map(({ moles }, i) => ({
+                    value: moles,
+                    probability: 0.7 * raidOnly[i] + 0.3 * all[i],
                 })),
             ),
         )

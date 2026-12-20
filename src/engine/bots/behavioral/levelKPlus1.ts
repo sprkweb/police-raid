@@ -185,8 +185,12 @@ export class MoleHypothesesFromHistory {
             const event = ctx.history[this.index]
             switch (event.kind) {
                 case 'raid':
-                    this.updateEvidence(event, (moles) =>
-                        this.raidLikelihood(eventCtx, event, moles),
+                    this.evidence.observe(
+                        'raid',
+                        (moles) => this.raidLikelihood(eventCtx, event, moles),
+                        (moles) =>
+                            moles.filter((m) => event.team.includes(m))
+                                .length >= event.sabotageCount,
                     )
 
                     if (
@@ -201,13 +205,13 @@ export class MoleHypothesesFromHistory {
                     break
 
                 case 'proposal':
-                    this.updateEvidence(event, (moles) =>
+                    this.evidence.observe('proposal', (moles) =>
                         this.proposalLikelihood(eventCtx, event, moles),
                     )
                     break
 
                 case 'votes':
-                    this.updateEvidence(event, (moles) =>
+                    this.evidence.observe('vote', (moles) =>
                         this.votesLikelihood(eventCtx, event, moles),
                     )
 
@@ -238,20 +242,6 @@ export class MoleHypothesesFromHistory {
             this.actorHypotheses.set(ctx.actorId, hypotheses)
         }
         return hypotheses
-    }
-
-    private updateEvidence(
-        event: GameEvent,
-        likelihood: (moles: readonly PlayerId[]) => number,
-    ): void {
-        this.evidence!.observe(
-            likelihood,
-            event.kind === 'raid',
-            (moles) =>
-                event.kind !== 'raid' ||
-                moles.filter((m) => event.team.includes(m)).length >=
-                    event.sabotageCount,
-        )
     }
 
     // P(raid | H) is a likelihood of the raid happening given the players are moles
