@@ -279,7 +279,6 @@ export class MoleHypothesesFromHistory {
                     proposerId: raid.proposerId,
                 })
             const sabotage = hisStrategy.probability((a) => a === 'Sabotage')
-            // Subtracting from one loses tiny but possible support probabilities.
             const support = hisStrategy.probability((a) => a === 'Support')
 
             for (let j = molesInTeam.length; j >= 1; j--)
